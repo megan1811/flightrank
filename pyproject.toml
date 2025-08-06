@@ -1,0 +1,27 @@
+[tool.poetry]
+name = "flight-rank"
+version = "0.1.0"
+description = ""
+authors = ["Megan Fillion <megan1811@gmail.com>"]
+package-mode = false
+
+[tool.poetry.dependencies]
+python = "^3.10"
+numpy = "<2"
+pandas = "<2"
+lightgbm = "^4.6.0"
+scikit-learn = "^1.7.1"
+pyarrow = "^21.0.0"
+tqdm = "^4.67.1"
+notebook = "^7.4.4"
+ipykernel = "^6.30.0"
+kaggle = "^1.7.4.5"
+matplotlib = "^3.10.3"
+seaborn = "^0.13.2"
+
+[tool.poetry.group.dev.dependencies]
+ipykernel = "^6.29.5"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
