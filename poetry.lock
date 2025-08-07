@@ -3350,4 +3350,4 @@ test = ["websockets"]
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.10"
-content-hash = "517bffe9fa8bd777fb2b4944b5cafa737d85cb47c1a7d99e08ff96e7c05b7498"
+content-hash = "c5209b9b7c03438e0e0c6fc79a9e6bf3224a415001870b93432c33ac9e1d044b"
