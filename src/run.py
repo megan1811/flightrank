@@ -68,6 +68,7 @@ def run(training_path: Path):
         X_train,
         y_train,
         group=group_train,
+        categorical_feature=["nationality"],
         eval_set=[(X_val, y_val)],
         eval_group=[group_val],
         eval_at=[5, 10],  # NDCG@5, NDCG@10
