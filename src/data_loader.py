@@ -4,10 +4,8 @@ from typing import Tuple
 import numpy as np
 
 from feature_engineering import (
-    duration_to_minutes,
-    count_segments,
-    compute_cabin_class,
     compute_features_row,
+    dow_scalar,
 )
 
 
@@ -41,6 +39,7 @@ class DataLoader:
             "isVip",
             "sex",
         ]
+        self.vector_features = []
 
     def define_row_features(self) -> list:
         """
@@ -89,12 +88,29 @@ class DataLoader:
         )
 
         # Add vectorized features
-        df_data["is_search_round_trip"] = (
-            df_data["searchRoute"].str.contains("/", na=False).astype(int)
-        )
+
+        # Is round trip flag
+        col = "is_search_round_trip"
+        df_data[col] = df_data["searchRoute"].str.contains("/", na=False).astype(int)
+        self.vector_features.append(col)
+
+        # Arrival and departure day of week
+        # monday - sunday = 1 - 7. error = 0
+        for leg_prefix in ["legs0", "legs1"]:
+            col = f"{leg_prefix}_departure_dow"
+            df_data[col] = (
+                df_data[f"{leg_prefix}_departureAt"].apply(dow_scalar).astype("int8")
+            )
+            self.vector_features.append(col)
+
+            col = f"{leg_prefix}_arrival_dow"
+            df_data[col] = (
+                df_data[f"{leg_prefix}_arrivalAt"].apply(dow_scalar).astype("int8")
+            )
+            self.vector_features.append(col)
 
         y = df_data["selected"].astype(int) if not self.test else None
         group = df_data.groupby("ranker_id").size().values
-        X = df_data[self.row_features + self.raw_features + ["is_search_round_trip"]]
+        X = df_data[self.row_features + self.raw_features + self.vector_features]
 
         return X, y, group
