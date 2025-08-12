@@ -52,9 +52,9 @@ def run(training_path: Path):
     dataloader_val = DataLoader(title="val")
     dataloader_test = DataLoader(title="test")
 
-    X_train, y_train, group_train = dataloader_train.structure_data(df_raw_train)
-    X_val, y_val, group_val = dataloader_val.structure_data(df_raw_val)
-    X_test, y_test, group_test = dataloader_test.structure_data(df_raw_test)
+    X_train, y_train, group_train = dataloader_train.create_dataset(df_raw_train)
+    X_val, y_val, group_val = dataloader_val.create_dataset(df_raw_val)
+    X_test, y_test, group_test = dataloader_test.create_dataset(df_raw_test)
 
     # Step 4: Train model
     model = lgb.LGBMRanker(
