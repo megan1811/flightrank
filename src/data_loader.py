@@ -45,8 +45,17 @@ class DataLoader:
         Returns:
             pd.DataFrame: Structured DataFrame with computed features for the group.
         """
+
         df_data = df_raw[
-            ["ranker_id", "bySelf", "nationality", "isAccess3D", "isVip", "selected"]
+            [
+                "ranker_id",
+                "bySelf",
+                "nationality",
+                "isAccess3D",
+                "isVip",
+                "sex",
+                "selected",
+            ]
         ].copy()
 
         for leg_id in range(2):
@@ -63,6 +72,11 @@ class DataLoader:
             # Flight duration (sum of segment durations)
             df_data[f"legs{leg_id}_flight_mins"] = df_raw.apply(
                 lambda row: compute_flight_duration(row, f"legs{leg_id}"), axis=1
+            )
+
+            df_data[f"legs{leg_id}_layover_mins"] = (
+                df_data[f"legs{leg_id}_total_mins"]
+                - df_data[f"legs{leg_id}_flight_mins"]
             )
 
             # Predominant Cabin class (time-weighted)
@@ -105,10 +119,11 @@ class DataLoader:
             df_raw
         ), f"Data mismatch: {len(df_data)} processed rows vs {len(df_raw)} raw rows"
 
-        if not self.test:
-            df_data["selected"] = df_data["selected"].astype(int)
-
         X = df_data.drop(columns=["ranker_id", "selected"])
-        y = df_data["selected"]
         group = df_data.groupby("ranker_id").size().values
+
+        if self.test:
+            return X, None, group
+
+        y = df_data["selected"].astype(int)
         return X, y, group
