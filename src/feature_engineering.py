@@ -66,6 +66,21 @@ def compute_cabin_class(
     return round(weighted_avg)
 
 
+def dow_scalar(x: object) -> int:
+    """
+    Converts a date-like value to its day of week number (1=Monday, 7=Sunday).
+
+    Args:
+        x (object): A date-like value (string, datetime, or pandas.Timestamp).
+
+    Returns:
+        int: Day of week as an integer in the range 1–7. Returns 0 if the value
+        is missing or cannot be parsed as a date.
+    """
+    ts = pd.to_datetime(x, errors="coerce")
+    return (ts.dayofweek + 1) if pd.notna(ts) else 0
+
+
 def compute_features_row(row: pd.Series):
     """
     Computes row-level flight features that are not easily vectorized.
@@ -89,6 +104,7 @@ def compute_features_row(row: pd.Series):
         flight_duration = sum(segment_durations)
         layover_duration = total_duration - flight_duration
         weighted_cabin_class = compute_cabin_class(row, leg_prefix, segment_durations)
+
         features.update(
             {
                 f"{leg_prefix}_segment_count": segment_count,
