@@ -5,9 +5,9 @@ import numpy as np
 
 from feature_engineering import (
     duration_to_minutes,
-    compute_flight_duration,
     count_segments,
     compute_cabin_class,
+    compute_features_row,
 )
 
 
@@ -33,74 +33,48 @@ class DataLoader:
         """
         self.title = title
         self.test = test
+        self.row_features = self.define_row_features()
+        self.raw_features = [
+            "bySelf",
+            "nationality",
+            "isAccess3D",
+            "isVip",
+            "sex",
+        ]
 
-    def structure_group(self, df_raw: pd.DataFrame) -> pd.DataFrame:
+    def define_row_features(self) -> list:
         """
-        Structures a single group of data by extracting relevant columns and ccomputing
-        engineered features per flight leg.
+        Returns a list of additional features to be added to the dataset.
 
-        Args:
-            df_raw (pd.DataFrame): DataFrame for a single ranker_id group.
+        This method is used to specify which features should be computed
+        and included in the final dataset.
 
         Returns:
-            pd.DataFrame: Structured DataFrame with computed features for the group.
+            list: List of feature names to be added.
         """
+        features = []
 
-        df_data = df_raw[
-            [
-                "ranker_id",
-                "bySelf",
-                "nationality",
-                "isAccess3D",
-                "isVip",
-                "sex",
-                "selected",
-            ]
-        ].copy()
-
-        for leg_id in range(2):
-            # Number of segments
-            df_data[f"legs{leg_id}_segment_count"] = df_raw.apply(
-                lambda row: max(0, count_segments(row, f"legs{leg_id}")), axis=1
+        for leg_prefix in ["legs0", "legs1"]:
+            features.extend(
+                [
+                    f"{leg_prefix}_segment_count",
+                    f"{leg_prefix}_total_duration",
+                    f"{leg_prefix}_flight_duration",
+                    f"{leg_prefix}_layover_duration",
+                    f"{leg_prefix}_cabin_class",
+                ]
             )
 
-            # Total travel duration
-            df_data[f"legs{leg_id}_total_mins"] = df_raw[
-                f"legs{leg_id}_duration"
-            ].apply(duration_to_minutes)
+        return features
 
-            # Flight duration (sum of segment durations)
-            df_data[f"legs{leg_id}_flight_mins"] = df_raw.apply(
-                lambda row: compute_flight_duration(row, f"legs{leg_id}"), axis=1
-            )
-
-            df_data[f"legs{leg_id}_layover_mins"] = (
-                df_data[f"legs{leg_id}_total_mins"]
-                - df_data[f"legs{leg_id}_flight_mins"]
-            )
-
-            # Predominant Cabin class (time-weighted)
-            df_data[f"legs{leg_id}_cabin_class"] = df_raw.apply(
-                lambda row: pd.Series(compute_cabin_class(row, f"legs{leg_id}")),
-                axis=1,
-            )
-
-        # Round Trip flag
-        df_data["is_search_round_trip"] = (
-            df_raw["searchRoute"].str.contains("/", na=False).astype(int)
-        )
-
-        return df_data
-
-    def structure_data(
-        self, df_raw: pd.DataFrame
+    def create_dataset(
+        self, df_data: pd.DataFrame
     ) -> Tuple[pd.DataFrame, pd.Series, np.ndarray]:
         """
-        Structures the entire dataset by processing all groups (by ranker_id)
-        and computing features for training or evaluation.
+        Structures data and applies feature engineering for input data.
 
         Args:
-            df_raw (pd.DataFrame): Raw flight data containing all ranker_id groups.
+            df_data (pd.DataFrame): Input raw flight data.
 
         Returns:
             Tuple[pd.DataFrame, pd.Series, np.ndarray]:
@@ -108,22 +82,19 @@ class DataLoader:
                 - y: Target labels (0 or 1)
                 - group: Array of group sizes (one per ranker_id)
         """
-        grouped = df_raw.groupby("ranker_id", group_keys=False)
-        processed_groups = [
-            self.structure_group(group)
-            for _, group in tqdm(grouped, desc=f"Processing {self.title} dataset")
-        ]
-        df_data = pd.concat(processed_groups, ignore_index=True)
+        # Compute row wise features (number of segments / etc.)
+        tqdm.pandas(desc="Compute row features")
+        df_data[self.row_features] = df_data.progress_apply(
+            compute_features_row, axis=1
+        )
 
-        assert len(df_data) == len(
-            df_raw
-        ), f"Data mismatch: {len(df_data)} processed rows vs {len(df_raw)} raw rows"
+        # Add vectorized features
+        df_data["is_search_round_trip"] = (
+            df_data["searchRoute"].str.contains("/", na=False).astype(int)
+        )
 
-        X = df_data.drop(columns=["ranker_id", "selected"])
+        y = df_data["selected"].astype(int) if not self.test else None
         group = df_data.groupby("ranker_id").size().values
+        X = df_data[self.row_features + self.raw_features + ["is_search_round_trip"]]
 
-        if self.test:
-            return X, None, group
-
-        y = df_data["selected"].astype(int)
         return X, y, group
