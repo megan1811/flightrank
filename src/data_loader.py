@@ -3,10 +3,7 @@ import pandas as pd
 from typing import Tuple
 import numpy as np
 
-from feature_engineering import (
-    compute_features_row,
-    dow_scalar,
-)
+from feature_engineering import compute_features_row, dow_scalar, tod_scalar
 
 
 class DataLoader:
@@ -38,6 +35,7 @@ class DataLoader:
             "isAccess3D",
             "isVip",
             "sex",
+            "totalPrice",
         ]
         self.vector_features = []
 
@@ -61,6 +59,7 @@ class DataLoader:
                     f"{leg_prefix}_flight_duration",
                     f"{leg_prefix}_layover_duration",
                     f"{leg_prefix}_cabin_class",
+                    f"{leg_prefix}_min_weight_allowance",
                 ]
             )
 
@@ -94,9 +93,45 @@ class DataLoader:
         df_data[col] = df_data["searchRoute"].str.contains("/", na=False).astype(int)
         self.vector_features.append(col)
 
-        # Arrival and departure day of week
-        # monday - sunday = 1 - 7. error = 0
+        # Time delta between request and departure
+        col = "request_departure_delta"
+        df_data[col] = (
+            pd.to_datetime(df_data["legs0_departureAt"], errors="coerce")
+            - pd.to_datetime(df_data["requestDate"], errors="coerce")
+        ).dt.total_seconds() / 86400
+        self.vector_features.append(col)
+
+        # clean pricingInfo_isAccessTP column
+        col = "pricingInfo_isAccessTP"
+        df_data[col] = df_data[col].fillna(-1).astype(int)
+        self.vector_features.append(col)
+
+        # cancellation
+        col = "cancellation_percentage"
+        df_data[col] = (
+            df_data["miniRules0_monetaryAmount"] / df_data["totalPrice"]
+        ).where(df_data["miniRules0_monetaryAmount"].notna(), -1)
+        self.vector_features.append(col)
+
+        # maybe not needed --> mean 0.97
+        col = "cancellation_statusInfos"
+        df_data[col] = df_data["miniRules0_statusInfos"].fillna(-1).astype("int8")
+        self.vector_features.append(col)
+
+        # exchange
+        col = "exchange_percentage"
+        df_data[col] = (
+            df_data["miniRules1_monetaryAmount"] / df_data["totalPrice"]
+        ).where(df_data["miniRules1_monetaryAmount"].notna(), -1)
+        self.vector_features.append(col)
+
+        col = "exchange_statusInfos"
+        df_data[col] = df_data["miniRules1_statusInfos"].fillna(-1).astype("int8")
+        self.vector_features.append(col)
+
         for leg_prefix in ["legs0", "legs1"]:
+            #  departure and arrival day of week
+            # monday - sunday = 1 - 7. error = 0
             col = f"{leg_prefix}_departure_dow"
             df_data[col] = (
                 df_data[f"{leg_prefix}_departureAt"].apply(dow_scalar).astype("int8")
@@ -109,8 +144,16 @@ class DataLoader:
             )
             self.vector_features.append(col)
 
+            # departure and arrival time of day (between -1 and 1)
+            col = f"{leg_prefix}_departure_tod"
+            df_data[col] = df_data[f"{leg_prefix}_departureAt"].apply(tod_scalar)
+            self.vector_features.append(col)
+
+            col = f"{leg_prefix}_arrival_tod"
+            df_data[col] = df_data[f"{leg_prefix}_arrivalAt"].apply(tod_scalar)
+            self.vector_features.append(col)
+
         y = df_data["selected"].astype(int) if not self.test else None
         group = df_data.groupby("ranker_id").size().values
         X = df_data[self.row_features + self.raw_features + self.vector_features]
-
         return X, y, group

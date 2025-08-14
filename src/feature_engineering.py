@@ -66,19 +66,59 @@ def compute_cabin_class(
     return round(weighted_avg)
 
 
+def compute_min_weight_allowance(
+    row: pd.Series, leg_prefix: str, num_segments: int
+) -> float:
+    """
+    Computes the minimum weight allowance for a leg based on cabin class.
+
+    Args:
+        row (pd.Series): Data row containing segment cabin classes.
+        leg_prefix (str): Prefix for the leg columns (e.g., "legs0", "legs1").
+        num_segments (int): Number of segments in the leg.
+
+    Returns:
+        float: Minimum weight allowance in kg, or 0 if no valid segments are found.
+    """
+    weight_allowances = [
+        row[f"{leg_prefix}_segments{i}_baggageAllowance_quantity"]
+        for i in range(num_segments)
+    ]
+    weight_allowances = [
+        weight if weight > 3 else weight * 23 for weight in weight_allowances
+    ]
+
+    return min(weight_allowances) if weight_allowances else 0
+
+
 def dow_scalar(x: object) -> int:
     """
-    Converts a date-like value to its day of week number (1=Monday, 7=Sunday).
+    Converts a date-like value to its day of week number (0=Monday, 6=Sunday).
 
     Args:
         x (object): A date-like value (string, datetime, or pandas.Timestamp).
 
     Returns:
-        int: Day of week as an integer in the range 1–7. Returns 0 if the value
+        int: Day of week as an integer in the range -1–6. Returns -1 if the value
         is missing or cannot be parsed as a date.
     """
     ts = pd.to_datetime(x, errors="coerce")
-    return (ts.dayofweek + 1) if pd.notna(ts) else 0
+    return (ts.dayofweek) if pd.notna(ts) else -1
+
+
+def tod_scalar(x: object) -> float:
+    """
+    Converts a time-like value to a float in the range 0 to 1.
+
+    Args:
+        x (object): A time-like value (string, datetime, or pandas.Timestamp).
+
+    Returns:
+        float: Time of day as a float in the range 0 to 1. Returns -1 if the value
+        is missing or cannot be parsed as a time.
+    """
+    ts = pd.to_datetime(x, errors="coerce")
+    return (ts.hour + ts.minute / 60) / 24 if pd.notna(ts) else -1
 
 
 def compute_features_row(row: pd.Series):
@@ -104,6 +144,9 @@ def compute_features_row(row: pd.Series):
         flight_duration = sum(segment_durations)
         layover_duration = total_duration - flight_duration
         weighted_cabin_class = compute_cabin_class(row, leg_prefix, segment_durations)
+        min_weight_allowance = compute_min_weight_allowance(
+            row, leg_prefix, segment_count
+        )
 
         features.update(
             {
@@ -112,6 +155,7 @@ def compute_features_row(row: pd.Series):
                 f"{leg_prefix}_flight_duration": flight_duration,
                 f"{leg_prefix}_layover_duration": layover_duration,
                 f"{leg_prefix}_cabin_class": weighted_cabin_class,
+                f"{leg_prefix}_min_weight_allowance": min_weight_allowance,
             }
         )
 
