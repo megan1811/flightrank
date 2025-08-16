@@ -2,6 +2,7 @@ import pandas as pd
 from sklearn.model_selection import train_test_split
 import numpy as np
 from typing import Tuple
+from lightgbm.callback import CallbackEnv
 
 
 def subsample_data(
@@ -103,3 +104,19 @@ def compute_hit_rate(
         return 0.0
 
     return hits / total
+
+
+def hitrate_logger(X_val, y_val, group_val, k=3, every=10):
+    """LightGBM callback that prints HitRate@K on the validation set."""
+
+    def _callback(env: CallbackEnv):
+        iteration = env.iteration
+        if iteration % every != 0 and (iteration + 1) != env.end_iteration:
+            return
+        # predict with current model
+        y_pred = env.model.predict(X_val, num_iteration=iteration + 1)
+        score = compute_hit_rate(y_val, y_pred, group_val, k=k)
+        print(f"[{iteration+1}] valid_0's hitrate@{k}: {score:.6f}")
+
+    _callback.order = 10  # after built-in evals
+    return _callback
