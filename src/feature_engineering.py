@@ -1,4 +1,5 @@
 import pandas as pd
+import numpy as np
 
 
 def duration_to_minutes(duration_str: str) -> float:
@@ -12,8 +13,10 @@ def duration_to_minutes(duration_str: str) -> float:
     Returns:
         float: Total duration in minutes.
     """
-    if pd.isna(duration_str):
-        return 0
+
+    if not duration_str:
+        return np.nan
+
     if "." in duration_str:
         d = int(duration_str.split(".")[0])
         duration_str = duration_str.split(".")[1]
@@ -48,22 +51,27 @@ def compute_cabin_class(
     Args:
         row (pd.Series): Data row containing segment cabin classes and durations.
         leg_prefix (str): Prefix for the leg columns (e.g., "legs0", "legs1").
+        flight_durations (list[str]): List of segment durations for the leg.
 
     Returns:
         int: Time-weighted most prevalent cabin class, rounded to the nearest int.
              Returns 0 if no valid segments are found.
     """
-    cabin_classes = [row[f"{leg_prefix}_segments{i}_cabinClass"] for i in range(4)]
+    cabin_classes = [
+        row[f"{leg_prefix}_segments{i}_cabinClass"]
+        for i in range(len(flight_durations))
+    ]
     valid = [
-        (cls, dur) for cls, dur in zip(cabin_classes, flight_durations) if pd.notna(cls)
+        (cls, dur)
+        for cls, dur in zip(cabin_classes, flight_durations)
+        if pd.notna(cls) and dur > 0
     ]
 
     if not valid:
-        return 0
+        return np.nan
 
     flight_duration = sum(flight_durations)
-    weighted_avg = sum(cls * dur for cls, dur in valid) / flight_duration
-    return round(weighted_avg)
+    return sum(cls * dur for cls, dur in valid) / flight_duration
 
 
 def compute_min_weight_allowance(
@@ -88,7 +96,46 @@ def compute_min_weight_allowance(
         weight if weight > 3 else weight * 23 for weight in weight_allowances
     ]
 
-    return min(weight_allowances) if weight_allowances else 0
+    return min(weight_allowances) if weight_allowances else np.nan
+
+
+def flag_frequent_flyer(row: pd.Series, leg_prefix: str, num_segments: int) -> int:
+    """
+    Determines if any segment in a leg has a frequent flyer program.
+
+    Args:
+        row (pd.Series): Data row containing segment frequent flyer program info.
+        leg_prefix (str): Prefix for the leg columns (e.g., "legs0", "legs1").
+        num_segments (int): Number of segments in the leg.
+
+    Returns:
+        int: 1 if any segment has a frequent flyer program, else 0.
+    """
+    ff_raw = row.get("frequentFlyer")
+    if pd.isna(ff_raw) or not str(ff_raw).strip():
+        return 0
+
+    # normalize FF programs
+    ffs = {s.strip().upper() for s in str(ff_raw).split("/") if s and s.strip()}
+    if not ffs:
+        return 0
+
+    # collect leg carriers (marketing + operating), normalize, dedup, and drop empties
+    programs = {
+        str(row.get(f"{leg_prefix}_segments{i}_marketingCarrier_code", ""))
+        .strip()
+        .upper()
+        for i in range(num_segments)
+    } | {
+        str(row.get(f"{leg_prefix}_segments{i}_operatingCarrier_code", ""))
+        .strip()
+        .upper()
+        for i in range(num_segments)
+    }
+    programs.discard("")
+    programs.discard("NAN")
+
+    return int(bool(ffs & programs))
 
 
 def dow_scalar(x: object) -> int:
@@ -103,7 +150,7 @@ def dow_scalar(x: object) -> int:
         is missing or cannot be parsed as a date.
     """
     ts = pd.to_datetime(x, errors="coerce")
-    return (ts.dayofweek) if pd.notna(ts) else -1
+    return (ts.dayofweek) if pd.notna(ts) else np.nan
 
 
 def tod_scalar(x: object) -> float:
@@ -118,7 +165,7 @@ def tod_scalar(x: object) -> float:
         is missing or cannot be parsed as a time.
     """
     ts = pd.to_datetime(x, errors="coerce")
-    return (ts.hour + ts.minute / 60) / 24 if pd.notna(ts) else -1
+    return ((ts.hour + ts.minute / 60)) / 12 - 1 if ts else np.nan
 
 
 def compute_features_row(row: pd.Series):
@@ -147,6 +194,7 @@ def compute_features_row(row: pd.Series):
         min_weight_allowance = compute_min_weight_allowance(
             row, leg_prefix, segment_count
         )
+        is_frequent_flyer = flag_frequent_flyer(row, leg_prefix, segment_count)
 
         features.update(
             {
@@ -156,6 +204,7 @@ def compute_features_row(row: pd.Series):
                 f"{leg_prefix}_layover_duration": layover_duration,
                 f"{leg_prefix}_cabin_class": weighted_cabin_class,
                 f"{leg_prefix}_min_weight_allowance": min_weight_allowance,
+                f"{leg_prefix}_is_frequent_flyer": is_frequent_flyer,
             }
         )
 

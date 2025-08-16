@@ -37,6 +37,22 @@ class DataLoader:
             "sex",
             "totalPrice",
         ]
+        self.relative_features = [
+            "legs0_total_duration",
+            "legs1_total_duration",
+            "legs0_flight_duration",
+            "legs1_flight_duration",
+            "legs0_layover_duration",
+            "legs1_layover_duration",
+            "legs0_min_weight_allowance",
+        ]
+        self.categorical_features = [
+            "nationality",
+            "legs0_departure_dow",
+            "legs0_arrival_dow",
+            "legs1_departure_dow",
+            "legs1_arrival_dow",
+        ]
         self.vector_features = []
 
     def define_row_features(self) -> list:
@@ -60,6 +76,7 @@ class DataLoader:
                     f"{leg_prefix}_layover_duration",
                     f"{leg_prefix}_cabin_class",
                     f"{leg_prefix}_min_weight_allowance",
+                    f"{leg_prefix}_is_frequent_flyer",
                 ]
             )
 
@@ -86,11 +103,28 @@ class DataLoader:
             compute_features_row, axis=1
         )
 
+        # ----------------------------
         # Add vectorized features
+        # ----------------------------
 
-        # Is round trip flag
+        # Is search round trip flag
         col = "is_search_round_trip"
         df_data[col] = df_data["searchRoute"].str.contains("/", na=False).astype(int)
+
+        # Is option round trip flag
+        col = "is_row_round_trip"
+        df_data[col] = np.where(
+            (df_data["legs1_total_duration"].isna())
+            | (df_data["legs1_total_duration"] == 0),
+            0,
+            1,
+        ).astype(int)
+
+        # route mismatch flag -- indicates if the search route matches the row proposition
+        col = "route_mismatch"
+        df_data[col] = (
+            df_data["is_search_round_trip"] != df_data["is_row_round_trip"]
+        ).astype(int)
         self.vector_features.append(col)
 
         # Time delta between request and departure
@@ -103,45 +137,37 @@ class DataLoader:
 
         # clean pricingInfo_isAccessTP column
         col = "pricingInfo_isAccessTP"
-        df_data[col] = df_data[col].fillna(-1).astype(int)
+        df_data[col] = df_data[col]
         self.vector_features.append(col)
 
         # cancellation
         col = "cancellation_percentage"
-        df_data[col] = (
-            df_data["miniRules0_monetaryAmount"] / df_data["totalPrice"]
-        ).where(df_data["miniRules0_monetaryAmount"].notna(), -1)
+        df_data[col] = df_data["miniRules0_monetaryAmount"] / df_data["totalPrice"]
         self.vector_features.append(col)
 
         # maybe not needed --> mean 0.97
         col = "cancellation_statusInfos"
-        df_data[col] = df_data["miniRules0_statusInfos"].fillna(-1).astype("int8")
+        df_data[col] = df_data["miniRules0_statusInfos"]
         self.vector_features.append(col)
 
         # exchange
         col = "exchange_percentage"
-        df_data[col] = (
-            df_data["miniRules1_monetaryAmount"] / df_data["totalPrice"]
-        ).where(df_data["miniRules1_monetaryAmount"].notna(), -1)
+        df_data[col] = df_data["miniRules1_monetaryAmount"] / df_data["totalPrice"]
         self.vector_features.append(col)
 
         col = "exchange_statusInfos"
-        df_data[col] = df_data["miniRules1_statusInfos"].fillna(-1).astype("int8")
+        df_data[col] = df_data["miniRules1_statusInfos"]
         self.vector_features.append(col)
 
         for leg_prefix in ["legs0", "legs1"]:
             #  departure and arrival day of week
             # monday - sunday = 1 - 7. error = 0
             col = f"{leg_prefix}_departure_dow"
-            df_data[col] = (
-                df_data[f"{leg_prefix}_departureAt"].apply(dow_scalar).astype("int8")
-            )
+            df_data[col] = df_data[f"{leg_prefix}_departureAt"].apply(dow_scalar)
             self.vector_features.append(col)
 
             col = f"{leg_prefix}_arrival_dow"
-            df_data[col] = (
-                df_data[f"{leg_prefix}_arrivalAt"].apply(dow_scalar).astype("int8")
-            )
+            df_data[col] = df_data[f"{leg_prefix}_arrivalAt"].apply(dow_scalar)
             self.vector_features.append(col)
 
             # departure and arrival time of day (between -1 and 1)
@@ -152,6 +178,46 @@ class DataLoader:
             col = f"{leg_prefix}_arrival_tod"
             df_data[col] = df_data[f"{leg_prefix}_arrivalAt"].apply(tod_scalar)
             self.vector_features.append(col)
+
+            col = f"{leg_prefix}_is_direct"
+            df_data[col] = (df_data[f"{leg_prefix}_segment_count"] == 1).astype(int)
+            self.vector_features.append(col)
+
+        # ----------------------------
+        # Add group relative features
+        # ----------------------------
+        price_col = "totalPrice"
+        group = df_data.groupby("ranker_id", sort=False)
+        pmin = group[price_col].transform("min")
+
+        # Delta from min (absolute gap)
+        col = "price_delta_min"
+        df_data[col] = (df_data[price_col] - pmin).astype("float32")
+        self.vector_features.append(col)
+
+        # % above min (relative gap) — safe divide; stays NaN if pmin==0 or price is NaN
+        col = "price_pct_above_min"
+        df_data[col] = (df_data[price_col] - pmin) / pmin.replace(0, np.nan)
+        df_data[col] = df_data[col].astype("float32")
+        self.vector_features.append(col)
+
+        # 3) Percentile rank within group (0–1)
+        col = "price_prank"
+        df_data[col] = (
+            group[price_col].rank(pct=True, method="average").astype("float32")
+        )
+        self.vector_features.append(col)
+
+        for col in tqdm(self.relative_features):
+            grp = df_data.groupby("ranker_id")[col]
+            df_data[f"{col}_delta_min"] = df_data[col] - grp.transform("min")
+            df_data[f"{col}_pct_rank"] = grp.rank(pct=True)
+            df_data[f"{col}_zscore"] = (
+                df_data[col] - grp.transform("mean")
+            ) / grp.transform("std")
+            self.vector_features.extend(
+                [f"{col}_delta_min", f"{col}_pct_rank", f"{col}_zscore"]
+            )
 
         y = df_data["selected"].astype(int) if not self.test else None
         group = df_data.groupby("ranker_id").size().values
